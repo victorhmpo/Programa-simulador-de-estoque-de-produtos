@@ -10,4 +10,3 @@ Trata-se de um simulador propositalmente simples, que não contempla cenários m
 - compras reservadas (pagamento antecipado antes da entrada em estoque).
 
 Apesar dessas limitações, o sistema atende a operações simples e previsíveis, sendo suficientemente completo para o contexto proposto. O principal objetivo deste projeto foi a prática e o aprendizado, permitindo exercitar habilidades de levantamento de requisitos, modelagem de regras de negócio (de forma conceitual), programação e testes em ABAP.
-``
