@@ -1,0 +1,385 @@
+REPORT z34controle_estoque.
+
+" Declaração das tabelas globais
+TABLES: z34produtos_est, z34recursos_fin.
+
+" Declaração de variáveis globais
+DATA: gv_saldo   TYPE z34recursos_fin-saldo, "Saldo disponível
+      gv_ucomm   TYPE sy-ucomm,
+      lv_custo   TYPE p LENGTH 15 DECIMALS 2, "Custo total da compra "Usado na nos botões e no form
+      lv_receita TYPE p LENGTH 15 DECIMALS 2. "Lucro total da venda  "Usado na nos botões e no form
+
+" Definição da estrutura para os campos de consulta desejados
+" Estruturas customizadas
+TYPES: BEGIN OF ty_produto,
+         nome       TYPE z34produtos_est-nome,
+         quantidade TYPE z34produtos_est-quantidade,
+         preco      TYPE z34produtos_est-preco,
+         custo      TYPE z34produtos_est-custo,
+       END OF ty_produto.
+
+" Declaração estruturada para os campos de consulta desejados
+" ALV
+DATA: go_container TYPE REF TO cl_gui_custom_container,
+      go_alv       TYPE REF TO cl_gui_alv_grid,
+      gt_produtos  TYPE TABLE OF ty_produto. "Estrutura customizada
+
+SELECTION-SCREEN BEGIN OF LINE.
+  SELECTION-SCREEN PUSHBUTTON  1(20) bt_cad  USER-COMMAND cad.  " Cadastrar
+  SELECTION-SCREEN PUSHBUTTON 25(20) bt_comp USER-COMMAND comp. " Comprar
+  SELECTION-SCREEN PUSHBUTTON 49(20) bt_vend USER-COMMAND vend. " Vender
+SELECTION-SCREEN END OF LINE.
+
+SELECTION-SCREEN BEGIN OF LINE.
+  SELECTION-SCREEN PUSHBUTTON  1(20) bt_ver USER-COMMAND ver. " Ver o estoque
+  SELECTION-SCREEN PUSHBUTTON 25(20) bt_inv USER-COMMAND inv. " Investir
+  SELECTION-SCREEN PUSHBUTTON 49(20) bt_sac USER-COMMAND sac. " Sacar
+SELECTION-SCREEN END OF LINE.
+
+" Campos para interação
+SELECTION-SCREEN BEGIN OF BLOCK b1 WITH FRAME TITLE TEXT-001.
+  PARAMETERS: v_saldo TYPE z34recursos_fin-saldo MODIF ID sal.
+  "lbl_sald = |Saldo disponível: { v_saldo }|.
+  "SELECTION-SCREEN COMMENT /1(20) lbl_sald." Comentário dinâmico
+  SELECTION-SCREEN SKIP.
+  PARAMETERS: p_prod TYPE z34produtos_est-nome,       " Nome do produto
+              p_qtd  TYPE z34produtos_est-quantidade, " Quantidade
+              p_cus  TYPE z34produtos_est-custo,      " Custo do produto
+              p_prec TYPE z34produtos_est-preco.      " Preço do produto
+  SELECTION-SCREEN SKIP.
+  PARAMETERS: p_inve  TYPE p LENGTH 15 DECIMALS 2,   " Valor para investimento
+              p_sac   TYPE p LENGTH 15 DECIMALS 2.   " Valor para saque
+SELECTION-SCREEN END OF BLOCK b1.
+
+" Inicialização da tela
+INITIALIZATION.
+  bt_cad  = 'Cadastrar Produto'.
+  bt_comp = 'Comprar Produto'.
+  bt_vend = 'Vender Produto'.
+  bt_inv  = 'Receber investimento'.
+  bt_ver  = 'Ver o estoque'.
+  bt_sac  = 'Sacar o lucro'.
+
+  PERFORM atualizar_saldo_na_tela. "Carrega saldo inicial
+  "PERFORM mostrar_produtos. "Mostra o estoque de produtos ao usuário
+
+"Captura qual botão foi pressionado
+AT SELECTION-SCREEN.
+  gv_ucomm = sy-ucomm.
+
+  CASE gv_ucomm.
+    WHEN 'CAD'.
+      IF p_prod IS INITIAL OR p_qtd IS INITIAL OR p_cus IS INITIAL OR p_prec IS INITIAL.
+        MESSAGE 'Informe nome, quantidade, custo e preço do produto para cadastrar' TYPE 'E'.
+      ELSE.
+        PERFORM cadastrar_produto.
+      ENDIF.
+    WHEN 'COMP'.
+
+      IF p_prod IS INITIAL.
+        MESSAGE 'Informe o nome do produto' TYPE 'E'.
+      ENDIF.
+      IF p_qtd IS INITIAL.
+        MESSAGE 'Informe quantidade de produtos que deseja comprar' TYPE 'E'.
+      ENDIF.
+
+      " Buscar produto
+      SELECT SINGLE * FROM z34produtos_est WHERE nome = p_prod.
+
+      IF sy-subrc <> 0.
+        MESSAGE 'Produto não encontrado.' TYPE 'E'.
+      ENDIF.
+
+      " Calcular custo total
+      lv_custo = p_qtd * z34produtos_est-custo.
+
+      IF lv_custo > gv_saldo.
+        MESSAGE 'Saldo insuficiente para compra.' TYPE 'E'.
+      ELSE.
+        PERFORM comprar_produto.
+      ENDIF.
+    WHEN 'VEND'.
+
+      IF p_prod IS INITIAL.
+        MESSAGE 'Informe o nome do produto' TYPE 'E'.
+      ENDIF.
+      IF p_qtd IS INITIAL.
+        MESSAGE 'Informe quantidade de produtos que deseja vender' TYPE 'E'.
+      ENDIF.
+
+      " Buscar produto
+      SELECT SINGLE * FROM z34produtos_est WHERE nome = p_prod.
+
+      IF sy-subrc <> 0.
+        MESSAGE 'Produto não encontrado.' TYPE 'E'.
+      ENDIF.
+
+      " Verificar estoque
+      IF p_qtd > z34produtos_est-quantidade.
+        MESSAGE 'Estoque insuficiente para venda.' TYPE 'E'.
+      ELSE.
+        PERFORM vender_produto.
+      ENDIF.
+
+    WHEN 'INV'.
+      IF p_inve IS INITIAL.
+        MESSAGE 'Informe o valor do investimento antes de continuar.' TYPE 'E'.
+      ELSE.
+        PERFORM receber_investimento.
+      ENDIF.
+
+    WHEN 'VER'.
+      PERFORM ver_estoque_popup.
+
+    WHEN 'SAC'.
+      IF p_sac IS INITIAL.
+        MESSAGE 'Informe o valor do saque antes de continuar.' TYPE 'E'.
+      ELSEIF p_sac > v_saldo.
+        MESSAGE 'Saldo insuficiente para o saque no valor desejado.' TYPE 'E'.
+      ELSE.
+        PERFORM sacar_lucro.
+      ENDIF.
+    WHEN 'FEC'.
+      LEAVE TO SCREEN 0. " Fecha a popup e volta para a tela principal
+
+  ENDCASE.
+
+  " FORMS:
+
+FORM cadastrar_produto.
+  "1. Gerar o ID automátivo (SELECT MAX(id) + 1)
+  "2. Inserir na tabela z34produtos_est os dados informados
+  "3. Confirmar o cadastro com uma mensagem
+
+  "Gerar ID automático
+  DATA lv_id TYPE i.
+  SELECT MAX( id_produto ) INTO @lv_id FROM z34produtos_est.
+    lv_id = lv_id + 1.
+
+    " Inserir produto
+    z34produtos_est-id_produto = lv_id.
+    z34produtos_est-nome       = p_prod.
+    z34produtos_est-quantidade = p_qtd.
+    z34produtos_est-custo      = p_cus.
+    z34produtos_est-preco      = p_prec.
+
+    INSERT z34produtos_est.
+    LEAVE TO LIST-PROCESSING.
+
+    CLEAR: p_prod, p_qtd, p_cus, p_prec.
+
+    CALL FUNCTION 'POPUP_TO_DISPLAY_TEXT'
+      EXPORTING
+        titel     = 'Sucesso!'
+        textline1 = 'O produto foi cadastrado.'.
+
+ENDFORM.
+
+FORM comprar_produto.
+  "1. Ler o produto pelo nome
+  "2. Calcular custo total = quantidade * custo_unitario
+  "3. Verificar se o saldo é suficiente
+  "4. Atualizar saldo e quantidade
+  "5. Confimar a compra com uma mensagem
+
+  " Calcular custo total
+  lv_custo = p_qtd * z34produtos_est-custo.
+
+  " Atualizar saldo e estoque
+  gv_saldo = gv_saldo - lv_custo.
+  z34produtos_est-quantidade = z34produtos_est-quantidade + p_qtd.
+
+  UPDATE z34produtos_est.
+  UPDATE z34recursos_fin SET saldo = gv_saldo.
+
+  PERFORM atualizar_saldo_na_tela.
+  LEAVE TO LIST-PROCESSING.
+  "PERFORM mostrar_produtos.
+  CLEAR: p_prod, p_qtd, p_cus, p_prec.
+
+  CALL FUNCTION 'POPUP_TO_DISPLAY_TEXT'
+    EXPORTING
+      titel     = 'Sucesso!'
+      textline1 = 'A compra foi feita.'.
+
+ENDFORM.
+
+FORM vender_produto.
+  "1. Ler o produto pelo nome
+  "2. Verificar se há estoque suficiente
+  "3. Calcular valor da venda = quantidade * preco_unitario
+  "4. Atualizar saldo e quantidade
+  "5. Confirmar a venda com uma mensagem
+
+  " Calcular receita
+  lv_receita = p_qtd * z34produtos_est-preco.
+
+  " Atualizar saldo e estoque
+  gv_saldo = gv_saldo + lv_receita.
+  z34produtos_est-quantidade = z34produtos_est-quantidade - p_qtd.
+
+  UPDATE z34produtos_est.
+  UPDATE z34recursos_fin SET saldo = gv_saldo.
+
+  PERFORM atualizar_saldo_na_tela.
+  LEAVE TO LIST-PROCESSING.
+  "PERFORM mostrar_produtos.
+  CLEAR: p_prod, p_qtd, p_cus, p_prec.
+
+  CALL FUNCTION 'POPUP_TO_DISPLAY_TEXT'
+    EXPORTING
+      titel     = 'Sucesso!'
+      textline1 = 'A venda foi feita.'.
+
+ENDFORM.
+
+FORM receber_investimento.
+  "1. Somar p_valor ao saldo atual
+  "2. Confirmar o recebimento do investimento com uma mensagem
+
+  DATA lv_saldo_atual TYPE z34recursos_fin-saldo.
+
+  "1. Ler o saldo atual do banco
+  SELECT SINGLE saldo INTO gv_saldo FROM z34recursos_fin WHERE id_fin = 1.
+
+    "2. Somar o investimento ao saldo atual
+    gv_saldo = gv_saldo + p_inve.
+
+    "3. Atualizar o banco de dados
+    UPDATE z34recursos_fin SET saldo = gv_saldo WHERE id_fin = 1.
+
+    "4. Atualizar a tela e exibir a mensagem
+    PERFORM atualizar_saldo_na_tela.
+    MESSAGE: 'Investimento recebido com sucesso.' TYPE 'S'.
+
+    CALL FUNCTION 'POPUP_TO_DISPLAY_TEXT'
+      EXPORTING
+        titel     = 'Sucesso!'
+        textline1 = 'O investimento foi recebido.'
+        textline2 = 'O saldo foi atualizado.'.
+
+    PERFORM atualizar_saldo_na_tela.
+    CLEAR: p_inve.
+
+ENDFORM.
+
+FORM atualizar_saldo_na_tela.
+  " Busca o saldo atual
+  SELECT SINGLE saldo INTO v_saldo
+    FROM z34recursos_fin
+    WHERE id_fin = 1.
+ENDFORM.
+
+" Classes para permitir que a janela popup seja fechada
+CLASS lcl_event_handler DEFINITION.
+  PUBLIC SECTION.
+    METHODS: on_close FOR EVENT close OF cl_gui_dialogbox_container
+      IMPORTING sender.
+ENDCLASS.
+
+CLASS lcl_event_handler IMPLEMENTATION.
+  METHOD on_close.
+    " Fecha a popup liberando recursos
+    CALL METHOD sender->free.
+    " Atualiza a GUI
+    CALL METHOD cl_gui_cfw=>flush.
+  ENDMETHOD.
+ENDCLASS.
+
+FORM ver_estoque_popup.
+
+  " Declaração dos objetos globais para manter referência
+  DATA: lo_popup    TYPE REF TO cl_gui_dialogbox_container, " Container do popup
+        lo_alv      TYPE REF TO cl_gui_alv_grid,            " Objeto ALV
+        lt_fieldcat TYPE lvc_t_fcat,                        " Field catalog (estrutura das colunas)
+        ls_fieldcat TYPE lvc_s_fcat,
+        lo_handler  TYPE REF TO lcl_event_handler.
+
+  " Criar popup (janela modal)
+  CREATE OBJECT lo_popup
+    EXPORTING
+      width   = 600 " Largura do popup em pixels
+      height  = 400 " Altura do popup
+      top     = 50  " Posução Y na tela
+      left    = 50  " Posição X na tela
+      caption = 'Visualização do Estoque de Produtos'. " Título da janela
+
+  " Cria handler e registra eventos CLOSE
+  CREATE OBJECT lo_handler.
+  SET HANDLER lo_handler->on_close FOR lo_popup.
+
+  " Criar ALV dentro do popup
+  CREATE OBJECT lo_alv
+    EXPORTING
+      i_parent = lo_popup. " Define que o ALV será exibido dentro do popup
+
+  " Buscar dados do estoque
+  SELECT nome, quantidade, preco, custo
+    FROM z34produtos_est
+    INTO TABLE @gt_produtos. " gt_produtos é a tabela interna com os dados.
+
+  " Montar manualmente o Field Catalog
+  " Como usamos uma estrutura local (ty_produto), o ALV não consegue gerar automaticamente
+  CLEAR lt_fieldcat.
+
+  " Coluna NOME
+  ls_fieldcat-fieldname = 'NOME'.  " Nome do campo da tabela interna
+  ls_fieldcat-coltext = 'Produto'. " Texto da coluna no ALV
+  APPEND ls_fieldcat TO lt_fieldcat.
+
+  " Coluna QUANTIDADE
+  ls_fieldcat-fieldname = 'QUANTIDADE'. " Nome do campo da tabela interna
+  ls_fieldcat-coltext = 'Qtd'.          " Texto da coluna no ALV
+  APPEND ls_fieldcat TO lt_fieldcat.
+
+  " Coluna PREÇO
+  ls_fieldcat-fieldname = 'PRECO'. " Nome do campo da tabela interna
+  ls_fieldcat-coltext = 'Preço'.   " Texto da coluna no ALV
+  ls_fieldcat-outputlen = 15.      " Largura da coluna
+  APPEND ls_fieldcat TO lt_fieldcat.
+
+  " Coluna CUSTO
+  ls_fieldcat-fieldname = 'CUSTO'. " Nome do campo da tabela interna
+  ls_fieldcat-coltext = 'Custo'.   " Texto da coluna no ALV
+  ls_fieldcat-outputlen = 15.      " Largura da coluna
+  APPEND ls_fieldcat TO lt_fieldcat.
+
+  " Exibir ALV com os dados e o field catalog
+  CALL METHOD lo_alv->set_table_for_first_display
+    EXPORTING
+      i_structure_name = '' " Deixe vazio porque usamos estrutura local
+    CHANGING
+      it_outtab       = gt_produtos  " Dados a serem exibidos
+      it_fieldcatalog = lt_fieldcat. " Estrutura das colunas
+
+ENDFORM.
+
+FORM sacar_lucro.
+  "1. Subtrair p_valor ao saldo atual
+  "2. Confirmar o envio do saque com uma mensagem
+
+  DATA lv_saldo_atual TYPE z34recursos_fin-saldo.
+
+  "1. Ler o saldo atual do banco
+  SELECT SINGLE saldo INTO gv_saldo FROM z34recursos_fin WHERE id_fin = 1.
+
+    "2. Subtrair o saque ao saldo atual
+    gv_saldo = gv_saldo - p_sac.
+
+    "3. Atualizar o banco de dados
+    UPDATE z34recursos_fin SET saldo = gv_saldo WHERE id_fin = 1.
+
+    "4. Atualizar a tela e exibir a mensagem
+    PERFORM atualizar_saldo_na_tela.
+    MESSAGE: 'Saldo realizado com sucesso.' TYPE 'S'.
+
+    CALL FUNCTION 'POPUP_TO_DISPLAY_TEXT'
+      EXPORTING
+        titel     = 'Sucesso!'
+        textline1 = 'O saque foi feito.'
+        textline2 = 'O saldo foi atualizado.'.
+
+    PERFORM atualizar_saldo_na_tela.
+    CLEAR: p_sac.
+
+ENDFORM.
